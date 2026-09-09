@@ -31,3 +31,8 @@
 *.log
 *.tmp
 *.bak
+
+# Local DevEco configuration and signing directories
+.deveco/
+signing/
+sing/
