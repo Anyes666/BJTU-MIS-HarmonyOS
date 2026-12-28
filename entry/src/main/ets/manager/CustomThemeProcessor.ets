@@ -17,7 +17,7 @@ export class CustomThemeProcessor {
       throw new Error('未选择照片');
     }
     const directory: string = CustomThemeProcessor.themeDirectory(filesDir);
-    CustomThemeProcessor.ensureDirectory(directory);
+    await CustomThemeProcessor.ensureDirectory(directory);
     const timestamp: string = Date.now().toString();
     const tempPath: string = directory + '/custom_theme_' + timestamp + '.preview.jpg';
     const sourceCopyPath: string = directory + '/custom_theme_' + timestamp + '.source';
@@ -27,13 +27,13 @@ export class CustomThemeProcessor {
     let pixelMap: image.PixelMap | undefined = undefined;
     let packer: image.ImagePacker | undefined = undefined;
     try {
-      sourceFile = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
-      const sourceBytes: number = fileIo.statSync(sourceFile.fd).size;
+      sourceFile = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
+      const sourceBytes: number = (await fileIo.stat(sourceFile.fd)).size;
       if (sourceBytes <= 0 || sourceBytes > MAX_SOURCE_BYTES) {
         throw new Error('照片大小必须在 50 MB 以内');
       }
-      fileIo.copyFileSync(sourceFile.fd, sourceCopyPath);
-      privateSourceFile = fileIo.openSync(sourceCopyPath, fileIo.OpenMode.READ_ONLY);
+      await fileIo.copyFile(sourceFile.fd, sourceCopyPath);
+      privateSourceFile = await fileIo.open(sourceCopyPath, fileIo.OpenMode.READ_ONLY);
       source = image.createImageSource(privateSourceFile.fd);
       if (source === undefined) {
         throw new Error('无法解码这张照片，请更换常见格式后重试');
@@ -54,17 +54,17 @@ export class CustomThemeProcessor {
         format: 'image/jpeg',
         quality: 88
       });
-      const outputFile: fileIo.File = fileIo.openSync(
+      const outputFile: fileIo.File = await fileIo.open(
         tempPath,
         fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC
       );
       try {
-        const written: number = fileIo.writeSync(outputFile.fd, packed);
+        const written: number = await fileIo.write(outputFile.fd, packed);
         if (written !== packed.byteLength) {
           throw new Error('照片写入不完整');
         }
       } finally {
-        fileIo.closeSync(outputFile);
+        await fileIo.close(outputFile);
       }
       const analysis: ThemeColorAnalysis = await CustomThemeProcessor.analyzeFile(tempPath);
       return new CustomThemeProfile(
@@ -80,7 +80,7 @@ export class CustomThemeProcessor {
         true
       );
     } catch (error) {
-      CustomThemeProcessor.deleteFile(tempPath);
+      await CustomThemeProcessor.deleteTemporaryFile(tempPath);
       const message: string = error instanceof Error ? error.message : '照片处理失败';
       throw new Error(message);
     } finally {
@@ -104,17 +104,17 @@ export class CustomThemeProcessor {
       }
       if (sourceFile !== undefined) {
         try {
-          fileIo.closeSync(sourceFile);
+          await fileIo.close(sourceFile);
         } catch (_) {
         }
       }
       if (privateSourceFile !== undefined) {
         try {
-          fileIo.closeSync(privateSourceFile);
+          await fileIo.close(privateSourceFile);
         } catch (_) {
         }
       }
-      CustomThemeProcessor.deleteFile(sourceCopyPath);
+      await CustomThemeProcessor.deleteTemporaryFile(sourceCopyPath);
     }
   }
 
@@ -263,10 +263,11 @@ export class CustomThemeProcessor {
   }
 
   private static async analyzeFile(path: string): Promise<ThemeColorAnalysis> {
-    const file: fileIo.File = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
-    const source: image.ImageSource = image.createImageSource(file.fd);
+    const file: fileIo.File = await fileIo.open(path, fileIo.OpenMode.READ_ONLY);
+    let source: image.ImageSource | undefined = undefined;
     let pixelMap: image.PixelMap | undefined = undefined;
     try {
+      source = image.createImageSource(file.fd);
       if (source === undefined) {
         throw new Error('无法分析照片颜色');
       }
@@ -289,12 +290,14 @@ export class CustomThemeProcessor {
         } catch (_) {
         }
       }
-      try {
-        await source.release();
-      } catch (_) {
+      if (source !== undefined) {
+        try {
+          await source.release();
+        } catch (_) {
+        }
       }
       try {
-        fileIo.closeSync(file);
+        await fileIo.close(file);
       } catch (_) {
       }
     }
@@ -312,9 +315,16 @@ export class CustomThemeProcessor {
     return filesDir + '/' + THEME_DIRECTORY;
   }
 
-  private static ensureDirectory(path: string): void {
-    if (!fileIo.accessSync(path)) {
-      fileIo.mkdirSync(path, true);
+  private static async ensureDirectory(path: string): Promise<void> {
+    if (!(await fileIo.access(path))) {
+      await fileIo.mkdir(path, true);
+    }
+  }
+
+  private static async deleteTemporaryFile(path: string): Promise<void> {
+    try {
+      await fileIo.unlink(path);
+    } catch (_) {
     }
   }
 
